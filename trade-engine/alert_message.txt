@@ -1,0 +1,1 @@
+{"secret":"g48Qo-j99oiWaJZI7ZvPirMx53dBkRUO8McrqdEo-f0","id":"{{strategy.order.id}}-{{time}}","action":"{{strategy.order.action}}","symbol":"MGC","size":1,"sl_ticks":40,"tp_ticks":80}

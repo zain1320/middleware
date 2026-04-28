@@ -1,0 +1,10 @@
+To activate the kill switch, create a file named KILL_SWITCH (no extension) in this directory:
+
+    touch KILL_SWITCH      (macOS / Linux)
+    type nul > KILL_SWITCH (Windows)
+
+All incoming webhook alerts will receive 503 while this file exists.
+To deactivate, delete the file:
+
+    rm KILL_SWITCH          (macOS / Linux)
+    del KILL_SWITCH         (Windows)
