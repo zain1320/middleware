@@ -220,3 +220,37 @@ class TradeCoordinator:
     def _update_signal_status(session, record: SignalRecord, status: str) -> None:
         record.status = status
         session.commit()
+
+    async def sync_pending_trades(self) -> None:
+        """Fallback loop to reconcile stuck PENDING trades if SignalR drops."""
+        def _get_pending(session):
+            return session.query(TradeHistory).filter(TradeHistory.status == TradeStatus.PENDING.value).all()
+
+        session = self._db()
+        try:
+            pending_trades = await asyncio.to_thread(lambda: _get_pending(session))
+            if not pending_trades:
+                return
+
+            try:
+                open_orders = await self._client.search_open_orders(self._account_id)
+            except Exception as e:
+                logger.warning("sync_open_orders_failed", error=str(e))
+                return
+                
+            open_order_ids = {o.get("id") for o in open_orders if "id" in o}
+            
+            changed = False
+            for trade in pending_trades:
+                if trade.broker_order_id and trade.broker_order_id not in open_order_ids:
+                    logger.info("fallback_sync_detected_fill", trade_id=trade.id, order_id=trade.broker_order_id)
+                    trade.status = TradeStatus.OPEN.value
+                    changed = True
+                    
+            if changed:
+                await asyncio.to_thread(session.commit)
+        except Exception as e:
+            await asyncio.to_thread(session.rollback)
+            logger.error("sync_pending_trades_failed", error=str(e))
+        finally:
+            await asyncio.to_thread(session.close)

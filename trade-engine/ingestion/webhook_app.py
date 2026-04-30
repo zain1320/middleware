@@ -6,6 +6,7 @@ import json
 import structlog
 from fastapi import FastAPI, Request, Response
 
+from execution.topstep_client import ProjectXError
 from core.schemas import TradingViewWebhookPayload, NormalizedSignal, CoordinatorResult
 
 logger = structlog.get_logger(__name__)
@@ -104,12 +105,26 @@ def create_app(coordinator, settings, account_id: int) -> FastAPI:
             symbol_root=signal.symbol_root,
         )
 
-        result = await coordinator.process_signal(signal)
-
-        return Response(
-            content=result.model_dump_json(),
-            status_code=200,
-            media_type="application/json",
-        )
+        try:
+            result = await coordinator.process_signal(signal)
+            return Response(
+                content=result.model_dump_json(),
+                status_code=200,
+                media_type="application/json",
+            )
+        except ProjectXError as e:
+            logger.error("projectx_error_on_signal", error=str(e), code=e.code)
+            return Response(
+                content=json.dumps({"accepted": False, "reason": f"broker_error: {e.message}"}),
+                status_code=200,
+                media_type="application/json",
+            )
+        except Exception as e:
+            logger.exception("unexpected_error_on_signal")
+            return Response(
+                content=json.dumps({"accepted": False, "reason": "internal_error"}),
+                status_code=500,
+                media_type="application/json",
+            )
 
     return app

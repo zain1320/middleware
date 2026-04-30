@@ -100,12 +100,27 @@ async def main() -> None:
     async def on_account(payload):
         await handle_user_account(payload)
 
-    realtime: UserHubClient | None = None
-    # SignalR hub disabled for now — the server keeps closing the connection
-    # immediately after subscribe. Orders still execute fine via REST.
-    # TODO: debug hub auth/protocol issue and re-enable.
-    app.state.realtime_connected = False
-    logger.info("realtime_hub_disabled")
+    realtime = UserHubClient(
+        hub_url=settings.PROJECTX_USER_HUB,
+        token_provider=client.authenticate,
+        account_id=account_id,
+        on_account=on_account,
+        on_order=on_order,
+        on_position=on_position,
+        on_trade=on_trade,
+        loop=loop,
+    )
+    
+    app.state.realtime_connected = True
+    realtime.start()
+    logger.info("realtime_hub_enabled")
+
+    async def fallback_sync_loop():
+        while True:
+            await asyncio.sleep(10)
+            await coordinator.sync_pending_trades()
+
+    sync_task = loop.create_task(fallback_sync_loop())
 
     dry_run_label = " (DRY_RUN=true)" if settings.DRY_RUN else ""
     logger.info(f"Bridge ready{dry_run_label}", bind=f"{settings.BIND_HOST}:{settings.BIND_PORT}")
@@ -121,6 +136,7 @@ async def main() -> None:
     try:
         await server.serve()
     finally:
+        sync_task.cancel()
         if realtime is not None:
             realtime.stop()
         await client.close()

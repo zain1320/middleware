@@ -40,28 +40,9 @@ class UserHubClient:
         self._connected = False
         self._token_lock = threading.Lock()
         self._cached_token: str | None = None
-
-        self._connection = (
-            HubConnectionBuilder()
-            .with_url(
-                hub_url,
-                options={
-                    "access_token_factory": self._sync_token_factory,
-                    "skip_negotiation": True,
-                },
-            )
-            .with_automatic_reconnect(
-                {
-                    "type": "raw",
-                    "keep_alive_interval": 10,
-                    "reconnect_interval": 5,
-                    "max_attempts": 10,
-                }
-            )
-            .build()
-        )
-
-        self._register_handlers()
+        
+        self._should_run = False
+        self._connection = None
 
     @property
     def connected(self) -> bool:
@@ -84,6 +65,9 @@ class UserHubClient:
             self._cached_token = None
 
     def _register_handlers(self) -> None:
+        if not self._connection:
+            return
+            
         self._connection.on("GatewayUserAccount", self._handle_account)
         self._connection.on("GatewayUserOrder", self._handle_order)
         self._connection.on("GatewayUserPosition", self._handle_position)
@@ -91,7 +75,6 @@ class UserHubClient:
 
         self._connection.on_open(self._on_connected)
         self._connection.on_close(self._on_disconnected)
-        self._connection.on_reconnect(self._on_reconnected)
         self._connection.on_error(self._on_error)
 
     def _dispatch(
@@ -136,12 +119,15 @@ class UserHubClient:
     def _on_disconnected(self) -> None:
         logger.info("user_hub_disconnected")
         self._connected = False
+        
+        if self._should_run:
+            logger.info("user_hub_reconnecting_in_5s")
+            self._invalidate_token()
+            self._loop.call_later(5.0, lambda: asyncio.run_coroutine_threadsafe(self._reconnect(), self._loop))
 
-    def _on_reconnected(self) -> None:
-        logger.info("user_hub_reconnected", url=self._hub_url)
-        self._connected = True
-        self._invalidate_token()
-        self._subscribe_all()
+    async def _reconnect(self) -> None:
+        if self._should_run:
+            self.start()
 
     def _on_error(self, error) -> None:
         self._connected = False
@@ -156,11 +142,31 @@ class UserHubClient:
 
     def start(self) -> None:
         """Open the WebSocket connection and begin receiving events."""
-        logger.info("user_hub_starting", url=self._hub_url)
+        self._should_run = True
+        
+        token = self._sync_token_factory()
+        # TopstepX requires the token directly in the query string for WebSockets
+        separator = "&" if "?" in self._hub_url else "?"
+        resolved_url = f"{self._hub_url}{separator}access_token={token}"
+        
+        logger.info("user_hub_starting")
+        self._connection = (
+            HubConnectionBuilder()
+            .with_url(
+                resolved_url,
+                options={
+                    "skip_negotiation": True,
+                },
+            )
+            .build()
+        )
+        self._register_handlers()
         self._connection.start()
 
     def stop(self) -> None:
         """Close the WebSocket connection gracefully."""
         logger.info("user_hub_stopping")
+        self._should_run = False
         self._connected = False
-        self._connection.stop()
+        if self._connection:
+            self._connection.stop()
